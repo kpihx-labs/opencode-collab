@@ -8,7 +8,13 @@
     "declarationMap": true,
     "outDir": "dist",
     "skipLibCheck": true,
-    "types": ["bun-types"]
+    "types": ["bun-types"],
+    "baseUrl": ".",
+    "paths": {
+      // The V2 TUI host provides this module at plugin-load time; mirror it so
+      // tsc/bun resolve it without adding the heavy @opencode/plugin dependency.
+      "@opencode/plugin/tui": ["./src/host/plugin-tui.ts"]
+    }
   },
   "include": ["src/**/*.ts"]
 }

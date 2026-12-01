@@ -10,6 +10,7 @@ function makeClient(options: {
   status?: () => Promise<unknown>
   promptAsync?: (request: Captured) => Promise<unknown>
   created?: string[]
+  createdTitles?: string[]
   messages?: unknown
   agents?: Array<{ id: string; name?: string; mode?: string; hidden?: boolean }>
 } = {}) {
@@ -18,9 +19,10 @@ function makeClient(options: {
   const client = {
     ...(options.agents ? { agent: { list: async () => ({ data: options.agents }) } } : {}),
     session: {
-      create: async () => {
+      create: async (request: { body?: { title?: string } }) => {
         const id = `ses_peer_${++peerNumber}`
         options.created?.push(id)
+        options.createdTitles?.push(String(request.body?.title ?? ""))
         return { data: { id, title: "Collab", directory: "/work", time: { created: 0, updated: 0 } } }
       },
       get: async (request: { path: { id: string } }) => ({
@@ -98,6 +100,36 @@ describe("collab_spawn", () => {
     expect(text).toContain("sibling sessions: ses_peer_2 (explore)")
     expect(text).toContain("collab_send")
     expect(text).not.toContain("help_")
+    await hooks.dispose?.()
+  })
+
+  test("default peer name is kebab-case collab-{given}-{creator-title}-{creator-id}", async () => {
+    const createdTitles: string[] = []
+    const { client } = makeClient({ createdTitles })
+    const hooks = await opencodeCollab({ databasePath: ":memory:", queueIntervalMs: 5_000, models: MODELS })({ client, directory: "/work" } as never)
+    const spawn = hooks.tool?.collab_spawn
+    if (!spawn) throw new Error("collab_spawn is unavailable")
+    await spawn.execute({ tasks: [
+      { prompt: "run tests", title: "Veille Rapide!", agent: "executor" },
+      { prompt: "explore api", agent: "explore" },
+    ] }, context as never)
+    expect(createdTitles).toEqual([
+      "collab-veille-rapide-peer-ses-parent",
+      "collab-peer-ses-parent",
+    ])
+    for (const title of createdTitles) expect(title).toBe(title.toLowerCase().replace(/[^a-z0-9-]/g, ""))
+    await hooks.dispose?.()
+  })
+
+  test("every injected prompt carries the sender name and id", async () => {
+    const { hooks, prompts } = await plugin()
+    const spawn = hooks.tool?.collab_spawn
+    if (!spawn) throw new Error("collab_spawn is unavailable")
+    await spawn.execute({ tasks: [{ prompt: "run tests", agent: "executor" }] }, context as never)
+    const text = String((prompts[0].body.parts as Array<{ text: string }>)[0].text)
+    expect(text).toContain('<collab-message from="ses_parent"')
+    expect(text).toContain('name="Peer"')
+    expect(text).toContain("</collab-message>")
     await hooks.dispose?.()
   })
 
@@ -321,6 +353,22 @@ describe("scope and collaboration", () => {
     await expect(send.execute({ to: "ses_outside", message: "hi", delivery: "steer" }, context as never)).rejects.toThrow(/neither your directory|collab_attach/)
     // Same-directory sessions are in scope by design: one project, one conversation surface.
     expect(JSON.parse(await send.execute({ to: "ses_colleague", message: "hi", delivery: "steer" }, context as never)).state).toBe("sent")
+    await hooks.dispose?.()
+  })
+
+  test("collab_send wraps the message with its real sender name and id", async () => {
+    const { hooks, prompts } = await plugin()
+    const spawn = hooks.tool?.collab_spawn
+    const send = hooks.tool?.collab_send
+    if (!spawn || !send) throw new Error("collab tools are unavailable")
+    await spawn.execute({ tasks: [{ prompt: "work", agent: "executor" }] }, context as never)
+    prompts.length = 0
+    await send.execute({ to: "ses_peer_1", message: "status?", delivery: "steer" }, context as never)
+    const text = String((prompts[0].body.parts as Array<{ text: string }>)[0].text)
+    expect(text).toContain('<collab-message from="ses_parent"')
+    expect(text).toContain('name="Peer"')
+    expect(text).toContain('kind="collab_send"')
+    expect(text).toContain("status?")
     await hooks.dispose?.()
   })
 

@@ -112,6 +112,11 @@ export class CollabRegistry {
     this.#db.run(`CREATE TABLE IF NOT EXISTS session_report (
       session_id TEXT PRIMARY KEY, last_reported_key TEXT NOT NULL
     )`)
+    // Full, untruncated session titles. The TUI sidebar reads these directly:
+    // it has no OpenCode client of its own, only this registry.
+    this.#db.run(`CREATE TABLE IF NOT EXISTS session_meta (
+      session_id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at INTEGER NOT NULL
+    )`)
     this.#db.run("CREATE INDEX IF NOT EXISTS peer_owner ON peer(owner_session_id, archived, created_at)")
     this.#db.run("CREATE INDEX IF NOT EXISTS peer_directory ON peer(directory, archived)")
     this.#db.run("CREATE INDEX IF NOT EXISTS sub_resource ON sub(resource)")
@@ -121,6 +126,22 @@ export class CollabRegistry {
     this.#db.run("CREATE INDEX IF NOT EXISTS queue_ready ON queue(state, next_attempt_at, created_at)")
     this.#db.run("CREATE INDEX IF NOT EXISTS admission_owner ON admission(owner_session_id, expires_at)")
     this.#db.run("CREATE INDEX IF NOT EXISTS deferred_session ON deferred(session_id, created_at)")
+  }
+
+  // ---- session titles -------------------------------------------------------
+
+  /** Store the full session title as reported by OpenCode — never truncated. */
+  setSessionTitle(sessionID: string, title: string) {
+    if (!sessionID || !title) return
+    this.#conn.query(
+      `INSERT INTO session_meta (session_id, title, updated_at) VALUES ($session, $title, $now)
+       ON CONFLICT(session_id) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at`,
+    ).run({ $session: sessionID, $title: title, $now: Date.now() })
+  }
+
+  sessionTitle(sessionID: string): string | undefined {
+    const row = this.#conn.query<{ title: string }, Bindings>("SELECT title FROM session_meta WHERE session_id = $session").get({ $session: sessionID })
+    return typeof row?.title === "string" ? row.title : undefined
   }
 
   // ---- peers ---------------------------------------------------------------

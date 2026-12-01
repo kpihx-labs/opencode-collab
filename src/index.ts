@@ -86,6 +86,46 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
     // always has a new message id. No time window to tune, no missed second run.
     const lastReported = new Map<string, string>()
 
+    // ── Provenance ───────────────────────────────────────────────────────────
+    // No collab message may ever appear as if by magic: every inbound text is
+    // wrapped with the FULL name and id of the session it came from.
+    async function rememberCreatorTitle(sessionID: string, signal?: AbortSignal): Promise<string | undefined> {
+      const cached = registry.sessionTitle(sessionID)
+      if (cached) return cached
+      try {
+        const session = await api.get(sessionID, signal)
+        registry.setSessionTitle(sessionID, session.title)
+        return session.title
+      } catch {
+        return undefined
+      }
+    }
+
+    async function senderLabel(sessionID: string): Promise<{ id: string; name: string }> {
+      let name = registry.sessionTitle(sessionID)
+      if (!name) {
+        try {
+          const session = await api.get(sessionID, shutdown.signal)
+          name = session.title
+          registry.setSessionTitle(sessionID, session.title)
+        } catch {
+          name = sessionID
+        }
+      }
+      return { id: sessionID, name: name || sessionID }
+    }
+
+    function escapeAttr(value: string) {
+      return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    async function tagged(fromID: string | undefined, text: string, kind = "message") {
+      const from = fromID ?? "opencode"
+      if (text.startsWith("<collab-message ")) return text
+      const { name } = await senderLabel(from)
+      return `<collab-message from="${escapeAttr(from)}" name="${escapeAttr(name)}" kind="${escapeAttr(kind)}">\n${text}\n</collab-message>`
+    }
+
     const active = async (signal?: AbortSignal) => {
       const fromOpenCode = await api.active(signal)
       registry.markActive(fromOpenCode, input.directory, Date.now() + lease)
@@ -122,14 +162,14 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
     // event, fans out to every subscriber of that resource, and queues one
     // durable notice per recipient. No recipient, no message — the resource
     // decides, not the writer.
-    function emit(resource: string, kind: string, actor: string | undefined, text: (recipients: string[]) => string, payload?: unknown) {
+    async function emit(resource: string, kind: string, actor: string | undefined, text: (recipients: string[]) => string, payload?: unknown) {
       const event = registry.emit({ resource, kind, actor, payload })
       // Default exclusion: never notify an actor of its own action. "I spawned it"
       // and "I closed it" already came back in the tool result, so notifying the
       // caller would be noise; every OTHER subscriber still hears about it.
       const recipients = registry.recipients(resource, kind, actor)
       if (recipients.length === 0) return event
-      const body = text(recipients)
+      const body = await tagged(actor, text(recipients), kind)
       for (const recipient of recipients) {
         registry.notify(recipient, resource, body, event.seq)
         void flushSession(recipient)
@@ -236,7 +276,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
       const meta = target.agent || target.model
         ? ` (agent: ${target.agent ?? "session/default"}, model: ${modelName(target.model)})`
         : ""
-      emit(
+      await emit(
         `${SESSION}${target.sessionID}`,
         reason === "idle" ? "session.finished" : "session.error",
         target.sessionID,
@@ -277,7 +317,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
             const nextAttempts = message.attempts + 1
             registry.retry(message.id, nextAttempts, errText)
             if (nextAttempts >= 8) {
-              emit(
+              await emit(
                 `${SESSION}${message.sessionID}`,
                 "session.error",
                 message.sessionID,
@@ -321,7 +361,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
       // busy forever cannot pile up an unbounded backlog of timer events.
       registry.advanceTimeout(sub.resource, sub.sessionID)
       if (!running.has(target)) continue
-      emit(sub.resource, "session.timeout", target, () =>
+      await emit(sub.resource, "session.timeout", target, () =>
         `<collab-notify>\n` +
         `Session ${target} is STILL RUNNING — this is your ${sub.timeoutS}s re-check on a subscription you set yourself.\n` +
         `Nothing is finished, and this is not an error. Options, and none of them are wrong:\n` +
@@ -347,6 +387,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
         args: {
           tasks: tool.schema.array(tool.schema.object({
             prompt: tool.schema.string().min(1).describe("Instructions or question for the peer agent"),
+            title: tool.schema.string().optional().describe("Optional short title supplied by the creator. It is inserted into the default session name; when omitted, that segment is absent."),
             agent: tool.schema.string().min(1).optional().describe("Agent archetype (executor, explore, general, pragmatic-checker, curator, etc.). Omit to inherit the caller's current agent."),
             model: tool.schema.string().min(3).optional().describe(`Model from the allowed pool. Omit for default (${permittedModels[0]}): ${modelPool}`),
           })).min(1).describe("One or more peer tasks to run in parallel"),
@@ -356,6 +397,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
           if (registry.isManaged(context.sessionID)) throw new Error("A peer session cannot spawn peers: report to your parent with collab_send instead")
           let availableAgents: AgentSummary[] | undefined
           try { availableAgents = await api.agents(context.abort) } catch {}
+          const creatorTitle = await rememberCreatorTitle(context.sessionID, context.abort)
 
           // Two phases on purpose. Peers are created BEFORE any is prompted, so
           // every peer receives the complete sibling list. Prompting as we went
@@ -379,8 +421,9 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
               continue
             }
             try {
-              const peer = await api.create(`🤝 collab:${agent} — ${task.prompt.slice(0, 60)}`, context.abort, { agent, model })
+              const peer = await api.create(collabTitle(task.title, creatorTitle, context.sessionID), context.abort, { agent, model })
               if (peer.parentID) throw new Error("OpenCode returned a child session; refusing non-peer session")
+              registry.setSessionTitle(peer.id, peer.title)
               registry.add({ ownerSessionID: context.sessionID, sessionID: peer.id, directory: context.directory, agent, model })
               if (!registry.reserve(context.sessionID, peer.id, settings.maxConcurrent, Date.now() + lease)) {
                 registry.archive(context.sessionID, peer.id)
@@ -400,13 +443,13 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
             try {
               await api.prompt({
                 sessionID: item.peerID,
-                text: topology({ id: item.peerID }, context.sessionID, item.agent, modelName(item.model)) + item.prompt,
+                text: await tagged(context.sessionID, topology({ id: item.peerID }, context.sessionID, item.agent, modelName(item.model)) + item.prompt, "prompt"),
                 agent: item.agent,
                 model: item.model,
                 messageID: messageID(),
               }, context.abort)
               registry.markActive([item.peerID], input.directory, Date.now() + lease)
-              emit(`${SESSION}${item.peerID}`, "session.spawned", context.sessionID, () =>
+              await emit(`${SESSION}${item.peerID}`, "session.spawned", context.sessionID, () =>
                 `<collab-notify>\nPeer session ${item.peerID} (agent: ${item.agent}, model: ${modelName(item.model)}) has been SPAWNED and is running.\n` +
                 `You will be told automatically when it returns to idle. Do not poll it.\n</collab-notify>`,
                 { agent: item.agent, model: modelName(item.model) },
@@ -443,6 +486,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
         description: `Single-peer alias of collab_spawn. Creates one durable root peer, non-blocking, auto-reported on idle. ${modelPool}`,
         args: {
           prompt: tool.schema.string().min(1),
+          title: tool.schema.string().optional().describe("Optional short title supplied by the creator. Inserted into the default session name; absent when omitted."),
           agent: tool.schema.string().min(1).optional().describe("Agent archetype (executor, explore, general, etc.). Omit to inherit the caller's current agent."),
           model: tool.schema.string().min(3).optional().describe(`Optional provider/model-id: ${modelPool}`),
         },
@@ -450,13 +494,15 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
           if (registry.isManaged(context.sessionID)) throw new Error("A peer session cannot open peers: report to your parent with collab_send instead")
           let availableAgents: AgentSummary[] | undefined
           try { availableAgents = await api.agents(context.abort) } catch {}
+          const creatorTitle = await rememberCreatorTitle(context.sessionID, context.abort)
           const model = selectModel(args.model, settings.models)
           const agent = resolveAgent(args.agent, context.agent, availableAgents)
           const admission = registry.admit(context.sessionID, settings.maxConcurrent, Date.now() + Math.max(60_000, lease))
           if (!admission) throw new Error(`Concurrent capacity limit reached (${settings.maxConcurrent}). Close a peer with collab_close, then retry.`)
           try {
-            const peer = await api.create(`🤝 collab:${agent} — ${args.prompt.slice(0, 60)}`, context.abort, { agent, model })
+            const peer = await api.create(collabTitle(args.title, creatorTitle, context.sessionID), context.abort, { agent, model })
             if (peer.parentID) throw new Error("OpenCode returned a child session; refusing non-peer session")
+            registry.setSessionTitle(peer.id, peer.title)
             registry.add({ ownerSessionID: context.sessionID, sessionID: peer.id, directory: context.directory, agent, model })
             if (!registry.reserve(context.sessionID, peer.id, settings.maxConcurrent, Date.now() + lease)) {
               registry.archive(context.sessionID, peer.id)
@@ -465,7 +511,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
             registry.subscribe(`${SESSION}${peer.id}`, context.sessionID, "*", 0)
             const id = messageID()
             try {
-              await api.prompt({ sessionID: peer.id, text: topology(peer, context.sessionID, agent, modelName(model)) + args.prompt, agent, model, messageID: id }, context.abort)
+              await api.prompt({ sessionID: peer.id, text: await tagged(context.sessionID, topology(peer, context.sessionID, agent, modelName(model)) + args.prompt, "prompt"), agent, model, messageID: id }, context.abort)
             } catch (error) {
               registry.archive(context.sessionID, peer.id)
               throw new Error(
@@ -531,16 +577,17 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
           if (!scope.ok) throw new Error(`collab_send refused: ${scope.reason}`)
           const target = registry.peerOf(args.to)
           const id = messageID()
+          const text = await tagged(context.sessionID, args.message, "collab_send")
           if (args.delivery === "queue") {
             if (!target) throw new Error("`queue` needs a known peer to preserve its agent/model across restarts. Use `delivery: \"steer\"` for an arbitrary session.")
-            registry.enqueue({ id, ownerSessionID: context.sessionID, sessionID: target.sessionID, text: args.message, agent: target.agent, model: target.model })
+            registry.enqueue({ id, ownerSessionID: context.sessionID, sessionID: target.sessionID, text, agent: target.agent, model: target.model })
             trigger()
             return json({ peerID: args.to, messageID: id, state: "queued", model: modelName(target.model) })
           }
           try {
             const delivery = target
-              ? { sessionID: args.to, text: args.message, agent: target.agent, model: target.model, messageID: id }
-              : { sessionID: args.to, text: args.message, messageID: id }
+              ? { sessionID: args.to, text, agent: target.agent, model: target.model, messageID: id }
+              : { sessionID: args.to, text, messageID: id }
             await api.prompt(delivery, context.abort)
           } catch (error) {
             throw new Error(`collab_send failed; target ${args.to} ${target ? "remains active" : "was not spawned by this session"}. OpenCode error: ${errorMessage(error)}`)
@@ -589,11 +636,11 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
           try {
             await api.synthetic(
               args.peer_id,
-              `<collab-detached>\nYour owner (${context.sessionID}) has detached you. Finish nothing new: stop at the end of your current step and report what you have.\n</collab-detached>`,
+              await tagged(context.sessionID, `<collab-detached>\nYour owner (${context.sessionID}) has detached you. Finish nothing new: stop at the end of your current step and report what you have.\n</collab-detached>`, "collab_detached"),
               context.abort,
             )
           } catch {}
-          emit(`${SESSION}${args.peer_id}`, "session.closed", context.sessionID, () =>
+          await emit(`${SESSION}${args.peer_id}`, "session.closed", context.sessionID, () =>
             `<collab-notify>\nPeer session ${args.peer_id} was detached (archived, history intact). Its subscribers were released.\n` +
             `Nothing else to do. collab_resume({ peer_id: "${args.peer_id}" }) reattaches it later.\n</collab-notify>`,
           )
@@ -648,6 +695,10 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
         const scope = await addressable(sessionID, target)
         if (!scope.ok) throw new Error(`collab_attach refused: ${scope.reason}`)
         const created = instance.subscribe(resource, sessionID, kinds, timeoutS)
+        try {
+          const targetSession = await api.get(target)
+          instance.setSessionTitle(target, targetSession.title)
+        } catch {}
         return {
           resource, backend: "sqlite", created, subscribers: instance.subscribers(resource),
           note:
@@ -720,7 +771,7 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
               const delKey = `deleted:${sessionID}`
               if (lastReported.get(sessionID) !== delKey && registry.claimReport(sessionID, delKey)) {
                 lastReported.set(sessionID, delKey)
-                emit(`${SESSION}${sessionID}`, "session.closed", sessionID, () =>
+                await emit(`${SESSION}${sessionID}`, "session.closed", sessionID, () =>
                   `<collab-notify>\n${peer ? "Peer session" : "Session"} ${sessionID} was deleted outside this plugin. Its history is gone; nothing more will arrive from it.\n` +
                   `Next verb: collab_list({ include_archived: true }) to reconcile your peer list.\n</collab-notify>`,
                 )
@@ -778,6 +829,32 @@ export function opencodeCollab(overrides: Options = {}): Plugin {
 }
 
 export default opencodeCollab()
+
+/** Lowercase kebab-case slug — the "xxx-yyy" mini format, no mixed case. */
+function slug(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
+/**
+ * Default peer session name:
+ *   collab-{title given by creator}-{creator session title}-{creator session id}
+ * The given-title segment is omitted entirely when the creator supplies no title.
+ */
+function collabTitle(given: string | undefined, creatorTitle: string | undefined, creatorID: string) {
+  const segments = ["collab"]
+  const givenSlug = given ? slug(given) : ""
+  if (givenSlug) segments.push(givenSlug)
+  const creatorSlug = creatorTitle ? slug(creatorTitle) : ""
+  if (creatorSlug) segments.push(creatorSlug)
+  const idSlug = slug(creatorID)
+  if (idSlug) segments.push(idSlug)
+  return segments.join("-")
+}
 
 function contains(parent: string, child: string) {
   if (!parent || !child) return false

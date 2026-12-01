@@ -90,3 +90,19 @@ worktree creation, no code/result merging.
 `collab_defer`, `collab_defer_list`, `collab_defer_drop` belong to the operator
 (Ctrl+Enter). Agents must not call them: they exist so a human can queue a
 prompt at the end of a turn.
+
+## Session names and provenance (2026-12-01)
+
+- Peer session names default to
+  `collab-{title given by creator}-{creator session title}-{creator session id}`.
+  `collab_spawn` tasks and `collab_open` accept an optional `title`; when the
+  creator omits it, that segment is absent. All segments are lowercased and
+  slugified to `xxx-yyy` (ASCII kebab-case) — no emoji, no mixed case.
+- Every inbound collab text is wrapped in
+  `<collab-message from="ses_…" name="full session title" kind="…">…</collab-message>`.
+  This covers the launch prompt, `collab_send` (steer and queue), completion and
+  error reports, timeouts, spawn/close notices and detach notices. Full session
+  titles are cached in the registry's `session_meta` table (append-style upsert).
+- The TUI sidebar renders **one row per session id**: a session that is both a
+  managed peer and a subscription appears once with the `peer+sub` badge, never
+  twice. Titles and ids are shown in full — no `slice()`, no ellipsis.

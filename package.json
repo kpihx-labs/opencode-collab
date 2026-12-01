@@ -1,6 +1,6 @@
 {
   "name": "opencode-collab",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Durable, equal-footing peer collaboration for OpenCode: subscriptions, an event bus, and automatic reports",
   "type": "module",
   "main": "dist/index.js",
@@ -27,7 +27,7 @@
     "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/tui.ts --outdir ./dist --target bun --external @opentui/core && tsc --emitDeclarationOnly",
+    "build": "bun build ./src/index.ts ./src/tui.ts --outdir ./dist --target bun --external @opentui/core --external @opentui/solid --external @opentui/solid/jsx-runtime --external @opencode/plugin/tui --external solid-js && tsc --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "lint": "biome check .",
