@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.1 — 2026-11-28
+## 2026-11-28
 
 ### V2 host hardening (`v2/index.ts`)
 
@@ -34,7 +34,7 @@ adapter boundary; the V1 engine is untouched.
 prompt/switchAgent failures, reconnect-with-backoff, prompt-hook safety, and the
 dead-vs-transient delivery distinction (63 tests, 5 files).
 
-## 1.1.0 — 2026-11-18
+## 2026-11-18
 
 ### OpenCode 2 support (`v2/index.ts`)
 
@@ -59,7 +59,7 @@ same code and cannot drift.
   (V2 does not put it on the tool context) — without it, `registry.add` inserted a
   NULL `peer.directory` and every spawn failed with a NOT NULL constraint.
 
-## 1.0.0 — 2026-11-13
+## 2026-11-13
 
 Renamed from `opencode-help` to `opencode-collab`: the plugin no longer models a
 single owner per resource, it models subscribers per resource.
@@ -122,49 +122,49 @@ single owner per resource, it models subscribers per resource.
 Every `help_*` tool is now `collab_*`. `collab_defer*` is documented as
 operator-only.
 
-## 0.4.2 - 2026-10-24
+## 2026-10-24
 
 - Render Help sidebar content as an OpenTUI text node instead of an orphan string.
 - Build independent server and TUI modules, with explicit package exports and no TUI re-export from the legacy server entry.
 - Close sidebar registry connections after reads even if a query fails.
 - Add native renderer regressions for empty, running, completed, deferred, resize and session-switch scenarios.
 
-## 0.4.1 — 2026-09-02
+## 2026-09-02
 
 - Exposed the live ordered JSONC model pool in `help_open` and `help_list` tool descriptions.
 - Made `help_list` return `defaultModel` and `permittedModels`; no duplicated catalog or hard-coded model IDs was introduced.
 
-## 0.4.0 — 2026-09-02
+## 2026-09-02
 
 - Replaced the single fixed model with a required ordered configuration allowlist.
 - The first configured model is the default; callers may explicitly choose only a listed model.
 - Made provider and quota failures transparent and explicitly parent-controlled: opening failures archive their peer and list alternatives; steer and durable-queue failures expose the error and instruct an explicit close/reopen cycle.
 
-## 0.3.1 — 2026-09-02
+## 2026-09-02
 
 - Removed broken `delegableAgents()` call that used a non-existent SDK API (`client.agent.list`). OpenCode server validates the agent name at `promptAsync` time; the plugin no longer duplicates this.
 
-## 0.3.0 — 2026-09-02
+## 2026-09-02
 
 - Removed `help_catalog`, caller-selected models, and the guessed default agent.
 - `help_open` now requires an explicit live OpenCode-delegable subagent and rejects primary-only or unknown agents.
 - Model selection is configuration-only; the KπX integration fixes it to `opencode-go/mimo-v2.5`.
 
-## 0.2.0 — 2026-09-02
+## 2026-09-02
 
 - Added explicit `general` / `opencode-go/mimo-v2.5` defaults, overridable per peer.
 - Added read-only `help_catalog` discovery of agents, configured models, effective defaults, and unavailable-provider reasons.
 
-## 0.1.2 — 2026-09-02
+## 2026-09-02
 
 - Preserve structured OpenCode SDK errors so invalid agent/model diagnostics remain actionable.
 
-## 0.1.1 — 2026-09-02
+## 2026-09-02
 
 - Preserved the upstream op-thread MIT notice verbatim.
 - Reject saturated `help_open` admissions before creating an OpenCode session.
 
-## 0.1.0 — 2026-09-02
+## 2026-09-02
 
 - Initial public release: durable owner-scoped OpenCode help peers.
 - Added open, list, read, message, wait, close, and resume lifecycle tools.
