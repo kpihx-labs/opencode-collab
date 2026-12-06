@@ -1,0 +1,15 @@
+{
+  "name": "@kpihx/opencode-collab",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode 2 entry for opencode-collab — V2 adapter over the V1 engine in ../src (no logic duplication).",
+  "exports": {
+    ".": "./index.ts",
+    "./tui": "./tui.ts"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.3.0",
+    "zod": "^4.0.0"
+  }
+}

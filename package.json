@@ -50,8 +50,10 @@
     "url": "https://github.com/kpihx-labs/opencode-help/issues"
   },
   "homepage": "https://github.com/kpihx-labs/opencode-help#readme",
+  "dependencies": {
+    "@opencode-ai/plugin": "^1.18.16"
+  },
   "peerDependencies": {
-    "@opencode-ai/plugin": ">=1.18.16",
     "@opentui/core": ">=0.4.5"
   },
   "peerDependenciesMeta": {
@@ -61,7 +63,6 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.4",
-    "@opencode-ai/plugin": "^1.18.16",
     "@opentui/core": "0.4.5",
     "@opentui/solid": "0.4.5",
     "solid-js": "1.9.12",
